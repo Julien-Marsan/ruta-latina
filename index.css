@@ -1,0 +1,1991 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import {
+  Globe, Trophy, MapPin, Utensils, User, Lock, Star, Sparkles,
+  RotateCcw, Check, ArrowLeft, Flame, Zap, Heart, Timer, Volume2, VolumeX,
+  Coins, Gem, Map as MapIcon, Compass, Shield, Crown, Target, Rocket,
+  ShoppingBag, X, Award, ChevronRight, Play, Pause, Home,
+} from "lucide-react";
+
+// ============================================================
+// DATA
+// ============================================================
+const COUNTRIES = [
+  { id: "cr", name: "Costa Rica",  cap: "San José",          dish: "Gallo pinto",  nat: "Costarricense", emoji: "🦜", color: "#10b981", bgColor: "from-emerald-400 to-teal-500", fact: "Le pays sans armée depuis 1948 !" },
+  { id: "cu", name: "Cuba",        cap: "La Habana",         dish: "Ropa vieja",   nat: "Cubano",        emoji: "🌴", color: "#0ea5e9", bgColor: "from-sky-400 to-blue-500",        fact: "L'île aux voitures américaines vintage." },
+  { id: "pa", name: "Panamá",      cap: "Ciudad de Panamá",  dish: "Sancocho",     nat: "Panameño",      emoji: "🚢", color: "#06b6d4", bgColor: "from-cyan-400 to-teal-500",       fact: "Le canal relie deux océans !" },
+  { id: "ve", name: "Venezuela",   cap: "Caracas",           dish: "Arepa",        nat: "Venezolano",    emoji: "🏔️", color: "#f59e0b", bgColor: "from-amber-400 to-orange-500",    fact: "Abrite la plus haute cascade du monde." },
+  { id: "pe", name: "Perú",        cap: "Lima",              dish: "Ceviche",      nat: "Peruano",       emoji: "🦙", color: "#dc2626", bgColor: "from-red-400 to-rose-500",         fact: "Le Machu Picchu est une merveille du monde." },
+  { id: "ch", name: "Chile",       cap: "Santiago",          dish: "Empanada",     nat: "Chileno",       emoji: "⛷️", color: "#6366f1", bgColor: "from-indigo-400 to-blue-600",     fact: "Le pays le plus long du monde !" },
+  { id: "ar", name: "Argentina",   cap: "Buenos Aires",      dish: "Asado",        nat: "Argentino",     emoji: "⚽", color: "#3b82f6", bgColor: "from-blue-400 to-sky-500",        fact: "Pays du tango et du football." },
+];
+
+const ENCOURAGEMENTS = ["¡Muy bien!", "¡Excelente!", "¡Perfecto!", "¡Fantástico!", "¡Genial!", "¡Increíble!", "¡Brillante!", "¡Campeón!"];
+const FAILURES = ["¡Ups!", "Casi...", "Inténtalo otra vez", "No pasa nada"];
+
+// Achievements
+const ACHIEVEMENTS = [
+  { id: "first_win", title: "Première victoire", desc: "Gagne ton premier mini-défi", icon: "🥉", xp: 20 },
+  { id: "country_done", title: "Explorateur", desc: "Libère ton premier pays", icon: "🗺️", xp: 50 },
+  { id: "combo_5", title: "En feu !", desc: "Enchaîne 5 bonnes réponses", icon: "🔥", xp: 30 },
+  { id: "combo_10", title: "Machine", desc: "Enchaîne 10 bonnes réponses", icon: "⚡", xp: 60 },
+  { id: "perfect", title: "Sans faute", desc: "Termine un pays sans aucune erreur", icon: "💎", xp: 100 },
+  { id: "speed", title: "Éclair", desc: "Termine un défi en moins de 15s", icon: "⚡", xp: 40 },
+  { id: "all_countries", title: "Conquistador", desc: "Libère les 7 pays", icon: "👑", xp: 200 },
+  { id: "level_5", title: "Apprenti", desc: "Atteins le niveau 5", icon: "📖", xp: 30 },
+  { id: "level_10", title: "Maître", desc: "Atteins le niveau 10", icon: "🎓", xp: 80 },
+  { id: "rich", title: "Fortuné", desc: "Accumule 1000 pièces", icon: "💰", xp: 50 },
+];
+
+// Boutique
+const SHOP_ITEMS = [
+  { id: "heart", name: "Cœur bonus", desc: "+1 vie pour le prochain défi", icon: "❤️", cost: 50 },
+  { id: "time", name: "Potion du temps", desc: "+15 secondes au chrono", icon: "⏱️", cost: 80 },
+  { id: "skip", name: "Passe magique", desc: "Passe une question sans perdre de vie", icon: "🎫", cost: 120 },
+  { id: "shield", name: "Bouclier", desc: "Une erreur ne coûte pas de vie", icon: "🛡️", cost: 150 },
+  { id: "double", name: "Double XP", desc: "XP doublé pour le prochain défi", icon: "✨", cost: 100 },
+];
+
+// Niveau XP requis (progression logarithmique)
+const xpForLevel = (lvl) => Math.floor(100 * Math.pow(1.4, lvl - 1));
+
+// ============================================================
+// UTILS
+// ============================================================
+const shuffle = (arr) => {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
+
+const randomChoice = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+// Storage persistant
+const STORAGE_KEY = "ruta-latina-v1";
+const loadProgress = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch { return null; }
+};
+const saveProgress = (p) => {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(p)); } catch {}
+};
+
+const DEFAULT_PROGRESS = {
+  playerName: "",
+  xp: 0,
+  level: 1,
+  coins: 0,
+  gems: 0,
+  countriesCompleted: {}, // { cr: { cap: true, dish: true, nat: true, perfect: false, stars: 3 } }
+  achievements: [], // ids débloqués
+  inventory: {}, // { heart: 2, time: 1, ... }
+  stats: {
+    totalCorrect: 0,
+    totalWrong: 0,
+    bestCombo: 0,
+    totalPlayed: 0,
+  },
+};
+
+// ============================================================
+// AUDIO
+// ============================================================
+let audioCtx = null;
+const getCtx = () => {
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+    catch { return null; }
+  }
+  return audioCtx;
+};
+
+const playTone = (freq, dur = 0.15, type = "sine", vol = 0.15) => {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(vol, ctx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + dur);
+};
+
+const sfx = {
+  correct: () => { playTone(523.25, 0.1, "sine", 0.15); setTimeout(() => playTone(659.25, 0.1, "sine", 0.15), 80); setTimeout(() => playTone(783.99, 0.2, "sine", 0.18), 160); },
+  wrong: () => { playTone(200, 0.15, "sawtooth", 0.1); setTimeout(() => playTone(150, 0.2, "sawtooth", 0.1), 100); },
+  click: () => playTone(800, 0.05, "sine", 0.08),
+  place: () => playTone(440, 0.08, "triangle", 0.1),
+  combo: (lvl) => { const f = [523, 659, 783, 987, 1174][Math.min(lvl - 1, 4)]; playTone(f, 0.15, "triangle", 0.2); },
+  levelUp: () => { [523, 659, 783, 1046].forEach((f, i) => setTimeout(() => playTone(f, 0.2, "triangle", 0.2), i * 100)); },
+  coin: () => { playTone(988, 0.08, "square", 0.1); setTimeout(() => playTone(1319, 0.12, "square", 0.12), 60); },
+  gem: () => { playTone(1319, 0.1, "sine", 0.15); setTimeout(() => playTone(1568, 0.15, "sine", 0.18), 80); setTimeout(() => playTone(1975, 0.2, "sine", 0.2), 160); },
+  achievement: () => { [523, 659, 783, 988, 1174].forEach((f, i) => setTimeout(() => playTone(f, 0.15, "triangle", 0.18), i * 80)); },
+  tick: () => playTone(1000, 0.03, "square", 0.05),
+  whoosh: () => { const ctx = getCtx(); if (!ctx) return; const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.type = "sawtooth"; osc.frequency.setValueAtTime(200, ctx.currentTime); osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.2); gain.gain.setValueAtTime(0.1, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2); osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.2); },
+  unlock: () => { playTone(440, 0.1, "sine", 0.12); setTimeout(() => playTone(554, 0.1, "sine", 0.14), 100); setTimeout(() => playTone(659, 0.3, "triangle", 0.16), 200); },
+};
+
+const speak = (text, muted) => {
+  if (muted) return;
+  try {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "es-ES"; u.rate = 0.95; u.pitch = 1.1;
+    window.speechSynthesis.speak(u);
+  } catch {}
+};
+
+const vibrate = (pattern) => { try { navigator.vibrate?.(pattern); } catch {} };
+
+// ============================================================
+// STYLES GLOBAUX
+// ============================================================
+const StyleTag = () => (
+  <style>{`
+    @import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Rubik+Mono+One&family=Caveat:wght@700&display=swap');
+
+    .font-display { font-family: 'Rubik Mono One', system-ui, sans-serif; letter-spacing: -0.02em; }
+    .font-body { font-family: 'Fredoka', system-ui, sans-serif; }
+    .font-hand { font-family: 'Caveat', cursive; }
+
+    /* --- Shakes & bumps --- */
+    @keyframes shake { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-10px) rotate(-2deg)} 30%{transform:translateX(10px) rotate(2deg)} 45%{transform:translateX(-8px) rotate(-1deg)} 60%{transform:translateX(8px) rotate(1deg)} 75%{transform:translateX(-4px)} }
+    .anim-shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97); }
+
+    @keyframes pop { 0%{transform:scale(.4);opacity:0} 60%{transform:scale(1.2);opacity:1} 100%{transform:scale(1);opacity:1} }
+    .anim-pop { animation: pop 0.45s cubic-bezier(.34,1.56,.64,1); }
+
+    @keyframes popBig { 0%{transform:scale(.2) rotate(-20deg);opacity:0} 50%{transform:scale(1.3) rotate(5deg);opacity:1} 100%{transform:scale(1) rotate(0);opacity:1} }
+    .anim-pop-big { animation: popBig 0.6s cubic-bezier(.34,1.56,.64,1); }
+
+    @keyframes float { 0%,100%{transform:translateY(0) rotate(0)} 50%{transform:translateY(-12px) rotate(3deg)} }
+    .anim-float { animation: float 3s ease-in-out infinite; }
+
+    @keyframes floatSlow { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+    .anim-float-slow { animation: floatSlow 4s ease-in-out infinite; }
+
+    @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+    .anim-bounce { animation: bounce 0.4s ease-in-out; }
+
+    @keyframes wiggle { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-4deg)} 75%{transform:rotate(4deg)} }
+    .anim-wiggle { animation: wiggle 0.4s ease-in-out; }
+
+    /* --- Entrées --- */
+    @keyframes slideIn { from{transform:translateY(40px);opacity:0} to{transform:translateY(0);opacity:1} }
+    .anim-slidein { animation: slideIn 0.5s cubic-bezier(.34,1.56,.64,1) both; }
+
+    @keyframes slideInLeft { from{transform:translateX(-60px);opacity:0} to{transform:translateX(0);opacity:1} }
+    .anim-slide-left { animation: slideInLeft 0.5s cubic-bezier(.34,1.56,.64,1) both; }
+
+    @keyframes slideInRight { from{transform:translateX(60px);opacity:0} to{transform:translateX(0);opacity:1} }
+    .anim-slide-right { animation: slideInRight 0.5s cubic-bezier(.34,1.56,.64,1) both; }
+
+    @keyframes zoomIn { from{transform:scale(0.3);opacity:0} to{transform:scale(1);opacity:1} }
+    .anim-zoom { animation: zoomIn 0.4s cubic-bezier(.34,1.56,.64,1) both; }
+
+    @keyframes blockDrop {
+      0% { transform: translateY(-400px) rotate(-20deg); opacity: 0; }
+      60% { transform: translateY(10px) rotate(3deg); opacity: 1; }
+      75% { transform: translateY(-5px) rotate(-2deg); }
+      100% { transform: translateY(0) rotate(0); opacity: 1; }
+    }
+    .anim-block-drop { animation: blockDrop 0.7s cubic-bezier(.5,.05,.3,1.2); }
+
+    /* --- Feedback visuel --- */
+    @keyframes glowPulse { 0%,100%{box-shadow:0 0 0 0 rgba(16,185,129,0.7)} 50%{box-shadow:0 0 0 25px rgba(16,185,129,0)} }
+    .anim-glow-pulse { animation: glowPulse 1s ease-out; }
+
+    @keyframes glowPulseGold { 0%,100%{box-shadow:0 0 0 0 rgba(251,191,36,0.7)} 50%{box-shadow:0 0 0 25px rgba(251,191,36,0)} }
+    .anim-glow-gold { animation: glowPulseGold 1.5s ease-out infinite; }
+
+    @keyframes ripple { 0%{transform:scale(0);opacity:0.6} 100%{transform:scale(4);opacity:0} }
+    .ripple-effect { position:absolute; border-radius:50%; background:rgba(255,255,255,0.7); pointer-events:none; animation:ripple 0.6s ease-out; }
+
+    @keyframes flyUp { 0%{transform:translate(-50%,0) scale(1);opacity:1} 100%{transform:translate(-50%,-100px) scale(1.4);opacity:0} }
+    .anim-flyup { animation: flyUp 1.2s ease-out forwards; }
+
+    @keyframes starBurst { 0%{transform:scale(0) rotate(0);opacity:1} 50%{transform:scale(1.5) rotate(180deg);opacity:1} 100%{transform:scale(0.3) rotate(360deg);opacity:0} }
+    .star-burst { position:fixed; pointer-events:none; z-index:60; animation:starBurst 0.9s ease-out forwards; font-size:24px; }
+
+    @keyframes confetti { 0%{transform:translateY(-20px) rotate(0) scale(1);opacity:1} 100%{transform:translateY(100vh) rotate(720deg) scale(0.5);opacity:0} }
+    .confetti-piece { position:fixed; top:0; width:10px; height:14px; animation:confetti 2.5s linear forwards; pointer-events:none; z-index:100; }
+
+    /* --- Loops continues --- */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .anim-spin-slow { animation: spin 8s linear infinite; }
+    .anim-spin-fast { animation: spin 1s linear infinite; }
+
+    @keyframes pulseScale { 0%,100%{transform:scale(1)} 50%{transform:scale(1.08)} }
+    .anim-pulse-scale { animation: pulseScale 2s ease-in-out infinite; }
+
+    @keyframes shimmer { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
+    .anim-shimmer { background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.4) 50%, transparent 100%); background-size:200% 100%; animation: shimmer 2s linear infinite; }
+
+    @keyframes breathe { 0%,100%{opacity:0.8} 50%{opacity:1} }
+    .anim-breathe { animation: breathe 2s ease-in-out infinite; }
+
+    @keyframes heartbeat { 0%,100%{transform:scale(1)} 15%{transform:scale(1.2)} 30%{transform:scale(1)} 45%{transform:scale(1.15)} 60%{transform:scale(1)} }
+    .anim-heartbeat { animation: heartbeat 1.5s ease-in-out infinite; }
+
+    /* --- Parrot / mascot animations --- */
+    @keyframes parrotIdle { 0%,100%{transform:translateY(0) rotate(0)} 25%{transform:translateY(-4px) rotate(-2deg)} 75%{transform:translateY(-4px) rotate(2deg)} }
+    .anim-parrot-idle { animation: parrotIdle 3s ease-in-out infinite; }
+
+    @keyframes parrotHappy { 0%,100%{transform:scale(1) rotate(0)} 25%{transform:scale(1.2) rotate(-10deg)} 50%{transform:scale(1.3) rotate(5deg)} 75%{transform:scale(1.2) rotate(-5deg)} }
+    .anim-parrot-happy { animation: parrotHappy 0.8s ease-in-out; }
+
+    /* --- Big text moments --- */
+    @keyframes bigText { 0%{transform:scale(0) rotate(-10deg);opacity:0} 40%{transform:scale(1.4) rotate(3deg);opacity:1} 70%{transform:scale(0.9) rotate(-1deg)} 100%{transform:scale(1) rotate(0);opacity:1} }
+    .anim-big-text { animation: bigText 0.7s cubic-bezier(.34,1.56,.64,1); }
+
+    /* --- Backgrounds --- */
+    .bg-parchment {
+      background-color: #fef3c7;
+      background-image:
+        radial-gradient(at 20% 30%, rgba(251, 191, 36, 0.15) 0px, transparent 50%),
+        radial-gradient(at 80% 70%, rgba(239, 68, 68, 0.1) 0px, transparent 50%),
+        radial-gradient(at 50% 50%, rgba(16, 185, 129, 0.08) 0px, transparent 60%);
+    }
+    .bg-jungle {
+      background:
+        radial-gradient(at 20% 20%, #86efac 0px, transparent 50%),
+        radial-gradient(at 80% 80%, #10b981 0px, transparent 50%),
+        linear-gradient(180deg, #065f46 0%, #047857 100%);
+    }
+    .bg-sunset {
+      background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 30%, #ef4444 70%, #7c2d12 100%);
+    }
+    .bg-ocean {
+      background: linear-gradient(180deg, #38bdf8 0%, #0284c7 50%, #1e40af 100%);
+    }
+    .bg-night {
+      background:
+        radial-gradient(1px 1px at 20px 30px, white, transparent),
+        radial-gradient(1px 1px at 40px 70px, white, transparent),
+        radial-gradient(1px 1px at 80px 10px, white, transparent),
+        radial-gradient(1px 1px at 130px 50px, white, transparent),
+        radial-gradient(2px 2px at 160px 30px, white, transparent),
+        linear-gradient(180deg, #1e1b4b 0%, #312e81 100%);
+      background-size: 200px 100px, 200px 100px, 200px 100px, 200px 100px, 200px 100px, 100% 100%;
+    }
+
+    /* --- Blocks --- */
+    .block-3d {
+      background: linear-gradient(145deg, #fbbf24 0%, #f59e0b 50%, #d97706 100%);
+      box-shadow: inset 2px 2px 4px rgba(255,255,255,0.5), inset -2px -2px 4px rgba(0,0,0,0.2), 0 6px 12px rgba(217, 119, 6, 0.4);
+      text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+    .block-3d-blue {
+      background: linear-gradient(145deg, #818cf8 0%, #6366f1 50%, #4f46e5 100%);
+      box-shadow: inset 2px 2px 4px rgba(255,255,255,0.3), inset -2px -2px 4px rgba(0,0,0,0.2), 0 4px 10px rgba(79, 70, 229, 0.4);
+      text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+    .block-3d-green {
+      background: linear-gradient(145deg, #34d399 0%, #10b981 50%, #059669 100%);
+      box-shadow: inset 2px 2px 4px rgba(255,255,255,0.4), inset -2px -2px 4px rgba(0,0,0,0.2), 0 6px 14px rgba(5, 150, 105, 0.5);
+      text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+    .block-3d-red {
+      background: linear-gradient(145deg, #f87171 0%, #ef4444 50%, #dc2626 100%);
+      box-shadow: inset 2px 2px 4px rgba(255,255,255,0.3), inset -2px -2px 4px rgba(0,0,0,0.2), 0 4px 10px rgba(220, 38, 38, 0.5);
+      text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    /* --- Glows --- */
+    .shadow-glow-emerald { box-shadow: 0 10px 30px -5px rgba(16,185,129,0.5), 0 0 20px -5px rgba(16,185,129,0.4); }
+    .shadow-glow-indigo  { box-shadow: 0 10px 30px -5px rgba(99,102,241,0.5), 0 0 20px -5px rgba(99,102,241,0.4); }
+    .shadow-glow-gold    { box-shadow: 0 10px 30px -5px rgba(251,191,36,0.5), 0 0 30px -5px rgba(251,191,36,0.5); }
+    .shadow-glow-red     { box-shadow: 0 10px 30px -5px rgba(239,68,68,0.5); }
+
+    /* --- Coin flying --- */
+    @keyframes coinFly {
+      0% { transform: translate(0,0) scale(1) rotate(0); opacity:1; }
+      100% { transform: translate(var(--coin-x),var(--coin-y)) scale(0.3) rotate(720deg); opacity:0; }
+    }
+    .anim-coin-fly { animation: coinFly 0.9s cubic-bezier(.5,.05,.7,0.4) forwards; }
+
+    /* --- Progress bar shine --- */
+    .progress-shine {
+      position: relative;
+      overflow: hidden;
+    }
+    .progress-shine::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.5) 50%, transparent 100%);
+      background-size: 200% 100%;
+      animation: shimmer 2s linear infinite;
+    }
+
+    /* --- Map path --- */
+    @keyframes dashOffset {
+      to { stroke-dashoffset: -40; }
+    }
+    .anim-dash { animation: dashOffset 1.5s linear infinite; }
+
+    @keyframes pathGlow {
+      0%,100% { filter: drop-shadow(0 0 3px rgba(251,191,36,0.6)); }
+      50% { filter: drop-shadow(0 0 10px rgba(251,191,36,0.9)); }
+    }
+    .anim-path-glow { animation: pathGlow 2s ease-in-out infinite; }
+
+    /* --- Snake/Memory specifics --- */
+    @keyframes flipCard {
+      0% { transform: rotateY(0); }
+      50% { transform: rotateY(90deg); }
+      100% { transform: rotateY(0); }
+    }
+    .anim-flip { animation: flipCard 0.6s ease-in-out; transform-style: preserve-3d; }
+
+    /* --- Scrollbar --- */
+    .hide-scrollbar::-webkit-scrollbar { display: none; }
+    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* --- Textures --- */
+    .texture-noise {
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.15'/%3E%3C/svg%3E");
+    }
+  `}</style>
+);
+
+// ============================================================
+// COMPOSANTS UTILITAIRES
+// ============================================================
+
+// Confetti coloré
+const Confetti = ({ show, intensity = 1 }) => {
+  if (!show) return null;
+  const colors = ["#f97316","#10b981","#6366f1","#ec4899","#eab308","#06b6d4","#a855f7","#fbbf24"];
+  const count = Math.floor(60 * intensity);
+  return (
+    <>
+      {Array.from({length: count}).map((_, i) => (
+        <div key={i} className="confetti-piece" style={{
+          left: `${Math.random() * 100}%`,
+          backgroundColor: colors[i % colors.length],
+          animationDelay: `${Math.random() * 0.8}s`,
+          animationDuration: `${2 + Math.random() * 1.5}s`,
+          borderRadius: Math.random() > 0.5 ? "50%" : "2px",
+          transform: `rotate(${Math.random() * 360}deg)`,
+        }} />
+      ))}
+    </>
+  );
+};
+
+// Points flottants +10, +25, ...
+const FloatingPoints = ({ points }) => {
+  if (!points) return null;
+  return (
+    <div key={points.id} className="fixed pointer-events-none z-50 anim-flyup font-black text-3xl md:text-4xl font-display" style={{
+      left: points.x, top: points.y,
+      color: points.color || "#10b981",
+      textShadow: "0 2px 10px rgba(0,0,0,0.25)",
+    }}>
+      +{points.value}{points.unit || ""}
+    </div>
+  );
+};
+
+// Étoiles qui jaillissent
+const StarBurst = ({ bursts }) => (
+  <>
+    {bursts.map((b) => (
+      <div key={b.id} className="star-burst" style={{
+        left: `${b.x}px`, top: `${b.y}px`, animationDelay: `${b.delay}ms`,
+      }}>{b.emoji}</div>
+    ))}
+  </>
+);
+
+// Audio toggle
+const AudioToggle = ({ muted, onToggle }) => (
+  <button onClick={onToggle} className="fixed top-3 right-3 z-40 w-11 h-11 bg-white/90 backdrop-blur rounded-2xl shadow-lg flex items-center justify-center hover:scale-110 active:scale-95 transition-all" aria-label="Son">
+    {muted ? <VolumeX className="w-5 h-5 text-slate-500" /> : <Volume2 className="w-5 h-5 text-indigo-600" />}
+  </button>
+);
+
+// Mascot Parrot — suit le joueur partout avec bulles de texte
+const Parrot = ({ mood = "idle", message = null, position = "bottom-right" }) => {
+  const posClass = {
+    "bottom-right": "bottom-4 right-4",
+    "bottom-left": "bottom-4 left-4",
+    "top-right": "top-20 right-4",
+  }[position];
+  return (
+    <div className={`fixed ${posClass} z-30 pointer-events-none`}>
+      <div className="relative">
+        {message && (
+          <div className="absolute bottom-full right-0 mb-2 bg-white rounded-2xl shadow-xl px-4 py-2 font-body font-semibold text-slate-800 text-sm whitespace-nowrap anim-pop border-2 border-yellow-300">
+            {message}
+            <div className="absolute top-full right-6 w-0 h-0" style={{
+              borderLeft: "8px solid transparent", borderRight: "8px solid transparent", borderTop: "8px solid white",
+            }} />
+          </div>
+        )}
+        <div className={`text-6xl ${mood === "happy" ? "anim-parrot-happy" : "anim-parrot-idle"}`}>
+          {mood === "sad" ? "🦜" : mood === "happy" ? "🦜" : "🦜"}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Bouton générique "Joystick" style arcade
+const ArcadeButton = ({ children, onClick, disabled, variant = "primary", size = "md", className = "", icon: Icon }) => {
+  const variants = {
+    primary: "bg-gradient-to-b from-indigo-500 to-indigo-700 text-white shadow-indigo-700/50 hover:from-indigo-400 hover:to-indigo-600 border-indigo-800",
+    success: "bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-emerald-700/50 hover:from-emerald-400 hover:to-emerald-600 border-emerald-800",
+    warning: "bg-gradient-to-b from-amber-400 to-orange-500 text-white shadow-orange-600/50 hover:from-amber-300 hover:to-orange-400 border-orange-700",
+    danger: "bg-gradient-to-b from-red-500 to-red-700 text-white shadow-red-700/50 hover:from-red-400 hover:to-red-600 border-red-800",
+    neutral: "bg-gradient-to-b from-slate-100 to-slate-200 text-slate-700 shadow-slate-400/50 hover:from-slate-50 hover:to-slate-100 border-slate-300",
+    gold: "bg-gradient-to-b from-yellow-400 via-yellow-500 to-amber-600 text-amber-900 shadow-amber-700/50 hover:from-yellow-300 hover:to-amber-500 border-amber-800",
+  };
+  const sizes = {
+    sm: "px-3 py-2 text-sm rounded-xl border-b-2",
+    md: "px-5 py-3 text-base rounded-2xl border-b-4",
+    lg: "px-8 py-4 text-lg rounded-3xl border-b-4",
+    xl: "px-10 py-5 text-xl rounded-3xl border-b-[6px]",
+  };
+  return (
+    <button onClick={onClick} disabled={disabled} className={`
+      font-display font-bold transition-all duration-150 shadow-lg
+      ${variants[variant]} ${sizes[size]}
+      ${disabled ? "opacity-50 cursor-not-allowed" : "hover:-translate-y-0.5 active:translate-y-1 active:border-b-0 active:shadow-sm"}
+      ${className}
+    `}>
+      <span className="flex items-center justify-center gap-2">
+        {Icon && <Icon className={size === "sm" ? "w-4 h-4" : "w-5 h-5"} />}
+        {children}
+      </span>
+    </button>
+  );
+};
+
+// Barre d'XP globale animée
+const XPBar = ({ xp, level, compact = false }) => {
+  const xpNeeded = xpForLevel(level);
+  const xpPrev = level > 1 ? xpForLevel(level - 1) : 0;
+  const currentInLevel = xp - (level > 1 ? Array.from({length: level-1}, (_, i) => xpForLevel(i+1)).reduce((a,b)=>a+b,0) : 0);
+  const pct = Math.min(100, Math.max(0, (currentInLevel / xpNeeded) * 100));
+  if (compact) {
+    return (
+      <div className="flex items-center gap-2 bg-white/90 backdrop-blur rounded-2xl shadow-md px-3 py-1.5 border border-indigo-100">
+        <div className="w-9 h-9 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-full flex items-center justify-center text-white font-display font-black text-sm shadow-lg ring-2 ring-white">{level}</div>
+        <div className="flex-1 min-w-[60px]">
+          <div className="h-2 bg-indigo-100 rounded-full overflow-hidden progress-shine">
+            <div className="h-full bg-gradient-to-r from-indigo-500 to-purple-500 rounded-full transition-all duration-500" style={{width:`${pct}%`}} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="bg-white rounded-3xl shadow-lg p-4 border-2 border-indigo-100">
+      <div className="flex items-center gap-3">
+        <div className="relative shrink-0">
+          <div className="w-14 h-14 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl flex items-center justify-center text-white font-display font-black text-xl shadow-lg ring-4 ring-white">{level}</div>
+          <div className="absolute -top-1 -right-1 w-5 h-5 bg-yellow-400 rounded-full flex items-center justify-center shadow-md">
+            <Star className="w-3 h-3 text-yellow-900 fill-yellow-900" />
+          </div>
+        </div>
+        <div className="flex-1">
+          <div className="flex items-center justify-between mb-1">
+            <span className="font-display font-bold text-slate-700 text-sm">Niveau {level}</span>
+            <span className="font-body text-xs text-slate-500">{currentInLevel}/{xpNeeded} XP</span>
+          </div>
+          <div className="h-3 bg-slate-100 rounded-full overflow-hidden progress-shine">
+            <div className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 rounded-full transition-all duration-700" style={{width:`${pct}%`}} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Wallet compact (coins + gems)
+const Wallet = ({ coins, gems, onClick }) => (
+  <button onClick={onClick} className="flex items-center gap-1.5 bg-white/95 backdrop-blur rounded-2xl shadow-md px-2 py-1.5 border border-amber-100 hover:scale-105 transition-transform">
+    <div className="flex items-center gap-1">
+      <div className="w-6 h-6 bg-gradient-to-br from-yellow-400 to-amber-600 rounded-full flex items-center justify-center shadow-inner">
+        <Coins className="w-3.5 h-3.5 text-amber-900" strokeWidth={3} />
+      </div>
+      <span className="font-display font-bold text-amber-700 text-sm tabular-nums">{coins}</span>
+    </div>
+    <div className="w-px h-4 bg-slate-200" />
+    <div className="flex items-center gap-1">
+      <Gem className="w-4 h-4 text-purple-500" fill="currentColor" />
+      <span className="font-display font-bold text-purple-700 text-sm tabular-nums">{gems}</span>
+    </div>
+  </button>
+);
+
+// HUD pendant un mini-jeu (lives, combo, timer)
+const MiniHUD = ({ lives, maxLives, combo, timer, maxTimer }) => (
+  <div className="flex items-center justify-between gap-2 mb-4">
+    <div className="flex items-center gap-1 bg-white rounded-2xl shadow-md px-3 py-2 border border-red-100">
+      {Array.from({length: maxLives}).map((_, i) => (
+        <Heart key={i} className={`w-4 h-4 transition-all ${i < lives ? "text-red-500 fill-red-500" : "text-slate-200"}`} />
+      ))}
+    </div>
+    <div className={`rounded-2xl shadow-md px-3 py-2 flex items-center gap-1.5 border transition-all ${combo >= 3 ? "bg-gradient-to-br from-orange-400 to-red-500 border-orange-600 anim-pulse-scale" : "bg-white border-orange-100"}`}>
+      <Flame className={`w-4 h-4 ${combo >= 3 ? "text-white" : "text-orange-500"}`} fill={combo >= 3 ? "currentColor" : "none"} />
+      <span className={`font-display font-bold text-sm tabular-nums ${combo >= 3 ? "text-white" : "text-orange-700"}`}>x{combo}</span>
+    </div>
+    {timer !== undefined && (
+      <div className={`rounded-2xl shadow-md px-3 py-2 flex items-center gap-1.5 border transition-all ${timer <= 10 ? "bg-red-100 border-red-300 animate-pulse" : "bg-white border-blue-100"}`}>
+        <Timer className={`w-4 h-4 ${timer <= 10 ? "text-red-500" : "text-blue-500"}`} />
+        <span className={`font-display font-bold text-sm tabular-nums ${timer <= 10 ? "text-red-700" : "text-blue-700"}`}>{timer}s</span>
+      </div>
+    )}
+  </div>
+);
+
+// Modal réutilisable
+const Modal = ({ show, onClose, children, size = "md" }) => {
+  if (!show) return null;
+  const sizes = { sm: "max-w-sm", md: "max-w-md", lg: "max-w-xl", xl: "max-w-2xl" };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm anim-slidein" onClick={onClose}>
+      <div className={`relative w-full ${sizes[size]} bg-white rounded-[2rem] shadow-2xl anim-pop-big overflow-hidden`} onClick={e => e.stopPropagation()}>
+        {onClose && (
+          <button onClick={onClose} className="absolute top-3 right-3 w-10 h-10 bg-slate-100 hover:bg-slate-200 rounded-full flex items-center justify-center z-10 transition-all hover:scale-110">
+            <X className="w-5 h-5 text-slate-600" />
+          </button>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// ÉCRAN D'ACCUEIL (première fois ou retour au menu)
+// ============================================================
+const WelcomeScreen = ({ onStart, progress }) => {
+  const hasProgress = progress.playerName;
+  const [name, setName] = useState(progress.playerName || "");
+  const [showNameInput, setShowNameInput] = useState(!hasProgress);
+
+  const handleStart = () => {
+    sfx.click();
+    if (showNameInput && !name.trim()) return;
+    sfx.whoosh();
+    onStart(name.trim() || progress.playerName || "Aventurier");
+  };
+
+  return (
+    <div className="min-h-screen relative overflow-hidden flex items-center justify-center p-4"
+         style={{background:"linear-gradient(180deg, #fde68a 0%, #fbbf24 40%, #f59e0b 100%)"}}>
+      {/* Décor ambiance jungle/aventure */}
+      <div className="absolute top-10 left-6 text-7xl anim-float-slow opacity-80">🌴</div>
+      <div className="absolute top-20 right-10 text-6xl anim-float-slow opacity-80" style={{animationDelay:"1s"}}>☀️</div>
+      <div className="absolute bottom-10 left-10 text-5xl anim-float-slow opacity-70" style={{animationDelay:"2s"}}>🦜</div>
+      <div className="absolute bottom-20 right-8 text-6xl anim-float-slow opacity-70" style={{animationDelay:"1.5s"}}>🗺️</div>
+      <div className="absolute top-1/2 left-5 text-5xl anim-float-slow opacity-60" style={{animationDelay:"0.5s"}}>⭐</div>
+      <div className="absolute top-1/3 right-5 text-5xl anim-float-slow opacity-60" style={{animationDelay:"2.5s"}}>🌺</div>
+
+      <div className="relative w-full max-w-md anim-slidein">
+        {/* Titre principal */}
+        <div className="text-center mb-8">
+          <div className="inline-block anim-pop-big">
+            <div className="text-6xl md:text-7xl mb-3 anim-float">🌎</div>
+          </div>
+          <h1 className="font-display text-5xl md:text-6xl text-white mb-2 drop-shadow-[0_4px_0_rgba(180,83,9,0.8)] tracking-tight">
+            LA RUTA
+          </h1>
+          <h2 className="font-display text-3xl md:text-4xl text-amber-900 mb-1 drop-shadow-[0_2px_0_rgba(255,255,255,0.8)]">
+            DE LOS
+          </h2>
+          <h1 className="font-display text-5xl md:text-6xl text-white mb-4 drop-shadow-[0_4px_0_rgba(180,83,9,0.8)] tracking-tight">
+            CAMPEONES
+          </h1>
+          <p className="font-hand text-2xl text-amber-900 leading-tight">
+            Traverse l'Amérique Latine,<br/>
+            libère les 7 pays !
+          </p>
+        </div>
+
+        {/* Carte de saisie du nom ou continue */}
+        <div className="bg-white rounded-[2.5rem] shadow-2xl p-6 border-4 border-amber-200">
+          {showNameInput ? (
+            <>
+              <div className="text-center mb-4">
+                <div className="text-4xl mb-2">👋</div>
+                <h3 className="font-display text-xl text-slate-800 mb-1">Hola, aventurier !</h3>
+                <p className="font-body text-sm text-slate-500">Comment tu t'appelles ?</p>
+              </div>
+              <input
+                type="text"
+                value={name}
+                onChange={e => setName(e.target.value)}
+                onKeyDown={e => e.key === "Enter" && handleStart()}
+                placeholder="Ton prénom"
+                maxLength={20}
+                className="w-full px-5 py-4 text-center font-display text-lg bg-amber-50 border-2 border-amber-200 rounded-2xl focus:outline-none focus:border-amber-500 focus:ring-4 focus:ring-amber-100 transition-all"
+                autoFocus
+              />
+              <ArcadeButton onClick={handleStart} disabled={!name.trim()} variant="warning" size="lg" className="w-full mt-4" icon={Rocket}>
+                COMMENCER L'AVENTURE
+              </ArcadeButton>
+            </>
+          ) : (
+            <>
+              <div className="text-center mb-4">
+                <div className="text-5xl mb-2 anim-float">🦜</div>
+                <h3 className="font-display text-xl text-slate-800 mb-1">¡Hola, {progress.playerName} !</h3>
+                <p className="font-body text-sm text-slate-500">Ton aventure t'attend...</p>
+              </div>
+              <div className="grid grid-cols-3 gap-2 mb-4 text-center">
+                <div className="bg-indigo-50 rounded-2xl p-3">
+                  <div className="font-display text-xl text-indigo-700">{progress.level}</div>
+                  <div className="font-body text-[10px] uppercase tracking-wider text-indigo-500 font-bold">Niveau</div>
+                </div>
+                <div className="bg-amber-50 rounded-2xl p-3">
+                  <div className="font-display text-xl text-amber-700">{progress.coins}</div>
+                  <div className="font-body text-[10px] uppercase tracking-wider text-amber-600 font-bold">Pièces</div>
+                </div>
+                <div className="bg-emerald-50 rounded-2xl p-3">
+                  <div className="font-display text-xl text-emerald-700">{Object.keys(progress.countriesCompleted).length}/7</div>
+                  <div className="font-body text-[10px] uppercase tracking-wider text-emerald-600 font-bold">Pays</div>
+                </div>
+              </div>
+              <ArcadeButton onClick={handleStart} variant="success" size="lg" className="w-full" icon={Play}>
+                CONTINUER
+              </ArcadeButton>
+              <button onClick={() => setShowNameInput(true)} className="w-full mt-2 text-xs font-body text-slate-400 hover:text-slate-600 transition-colors underline">
+                Changer de nom
+              </button>
+            </>
+          )}
+        </div>
+
+        <p className="text-center mt-6 font-hand text-xl text-amber-900">
+          ~ Une aventure d'espagnol ~
+        </p>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// CARTE D'AVENTURE — le HUB principal
+// ============================================================
+// Positions des 7 pays sur une carte stylisée (en % pour être responsive)
+// Ordre géographique approximatif Nord→Sud
+const MAP_POSITIONS = {
+  cu: { x: 30, y: 12, size: "md" },  // Cuba - Nord caraïbes
+  cr: { x: 20, y: 28, size: "sm" },  // Costa Rica - Amérique centrale
+  pa: { x: 28, y: 36, size: "sm" },  // Panamá
+  ve: { x: 48, y: 32, size: "md" },  // Venezuela - Nord Amérique du Sud
+  pe: { x: 38, y: 56, size: "md" },  // Pérou
+  ch: { x: 42, y: 82, size: "sm" },  // Chili
+  ar: { x: 58, y: 78, size: "md" },  // Argentine
+};
+
+// Ordre de progression (les pays se débloquent dans cet ordre)
+const COUNTRY_ORDER = ["cr", "cu", "pa", "ve", "pe", "ch", "ar"];
+
+const getCountryStatus = (countryId, progress) => {
+  const data = progress.countriesCompleted[countryId];
+  if (!data) return { locked: false, done: 0, total: 3, perfect: false };
+  const done = (data.cap ? 1 : 0) + (data.dish ? 1 : 0) + (data.nat ? 1 : 0);
+  return { locked: false, done, total: 3, perfect: data.perfect, stars: data.stars || 0 };
+};
+
+const isCountryUnlocked = (countryId, progress) => {
+  // Le premier est toujours débloqué
+  const idx = COUNTRY_ORDER.indexOf(countryId);
+  if (idx === 0) return true;
+  // Les suivants nécessitent que le précédent soit complété
+  const prevId = COUNTRY_ORDER[idx - 1];
+  const prevStatus = getCountryStatus(prevId, progress);
+  return prevStatus.done === 3;
+};
+
+const AdventureMap = ({ progress, onSelectCountry, onOpenShop, onOpenAchievements, onExit }) => {
+  const [selectedId, setSelectedId] = useState(null);
+  const mapRef = useRef(null);
+
+  const selected = selectedId ? COUNTRIES.find(c => c.id === selectedId) : null;
+  const selectedStatus = selected ? getCountryStatus(selected.id, progress) : null;
+  const selectedUnlocked = selected ? isCountryUnlocked(selected.id, progress) : false;
+
+  return (
+    <div className="min-h-screen relative overflow-hidden"
+         style={{background:"linear-gradient(180deg, #38bdf8 0%, #60a5fa 50%, #f0fdf4 100%)"}}>
+      {/* Barre du haut : identité + wallet */}
+      <div className="relative z-20 p-3 flex items-center justify-between gap-2">
+        <button onClick={onExit} className="w-11 h-11 bg-white/95 backdrop-blur rounded-2xl shadow-md flex items-center justify-center hover:scale-110 transition-transform" aria-label="Menu">
+          <Home className="w-5 h-5 text-indigo-600" />
+        </button>
+        <div className="flex-1 max-w-xs">
+          <XPBar xp={progress.xp} level={progress.level} compact />
+        </div>
+        <Wallet coins={progress.coins} gems={progress.gems} onClick={onOpenShop} />
+      </div>
+
+      {/* Titre */}
+      <div className="relative z-10 text-center mb-2 px-4">
+        <p className="font-hand text-2xl text-white drop-shadow-md">
+          ¡Hola {progress.playerName} !
+        </p>
+        <h2 className="font-display text-2xl md:text-3xl text-white drop-shadow-[0_2px_0_rgba(0,0,0,0.3)] tracking-tight">
+          Choisis ton pays
+        </h2>
+      </div>
+
+      {/* Carte proprement dite */}
+      <div ref={mapRef} className="relative mx-auto max-w-2xl h-[65vh] min-h-[500px] px-4">
+        {/* Nuages décoratifs */}
+        <div className="absolute top-4 left-8 text-4xl opacity-80 anim-float-slow">☁️</div>
+        <div className="absolute top-16 right-12 text-3xl opacity-70 anim-float-slow" style={{animationDelay:"1s"}}>☁️</div>
+        <div className="absolute bottom-20 right-16 text-4xl opacity-60 anim-float-slow" style={{animationDelay:"2s"}}>☁️</div>
+
+        {/* Fond de "terre" stylisée - forme amérique latine simplifiée */}
+        <svg viewBox="0 0 100 100" className="absolute inset-4 w-[calc(100%-2rem)] h-[calc(100%-2rem)]" preserveAspectRatio="none" style={{filter:"drop-shadow(0 4px 20px rgba(0,0,0,0.15))"}}>
+          <defs>
+            <linearGradient id="terrain" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#86efac" />
+              <stop offset="0.5" stopColor="#4ade80" />
+              <stop offset="1" stopColor="#16a34a" />
+            </linearGradient>
+            <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="0.5" fill="rgba(255,255,255,0.3)"/>
+            </pattern>
+          </defs>
+          {/* Forme Amérique Latine approximative */}
+          <path d="M 25,8 Q 22,12 26,18 L 30,20 L 26,26 Q 18,28 20,34 L 24,38 Q 28,38 30,42 L 36,46 Q 42,44 46,38 L 52,36 Q 54,40 50,48 L 44,56 Q 42,64 40,72 L 38,82 Q 44,88 48,86 L 56,82 Q 62,76 60,68 L 62,58 Q 58,48 58,38 L 60,30 Q 56,24 52,26 L 46,24 Q 42,18 38,14 L 32,10 Z"
+                fill="url(#terrain)" stroke="#047857" strokeWidth="0.5" strokeLinejoin="round" />
+          <path d="M 25,8 Q 22,12 26,18 L 30,20 L 26,26 Q 18,28 20,34 L 24,38 Q 28,38 30,42 L 36,46 Q 42,44 46,38 L 52,36 Q 54,40 50,48 L 44,56 Q 42,64 40,72 L 38,82 Q 44,88 48,86 L 56,82 Q 62,76 60,68 L 62,58 Q 58,48 58,38 L 60,30 Q 56,24 52,26 L 46,24 Q 42,18 38,14 L 32,10 Z"
+                fill="url(#dots)" />
+
+          {/* Chemin entre les pays (pointillés dorés animés) */}
+          {COUNTRY_ORDER.slice(0, -1).map((id, i) => {
+            const from = MAP_POSITIONS[id];
+            const to = MAP_POSITIONS[COUNTRY_ORDER[i + 1]];
+            const fromDone = getCountryStatus(id, progress).done === 3;
+            return (
+              <line key={`path-${id}`}
+                x1={from.x} y1={from.y}
+                x2={to.x} y2={to.y}
+                stroke={fromDone ? "#f59e0b" : "#94a3b8"}
+                strokeWidth="0.6"
+                strokeDasharray="1.5 1.5"
+                strokeLinecap="round"
+                className={fromDone ? "anim-dash" : ""}
+                opacity={fromDone ? "0.9" : "0.4"}
+              />
+            );
+          })}
+        </svg>
+
+        {/* Marqueurs des pays */}
+        {COUNTRIES.map((c, idx) => {
+          const pos = MAP_POSITIONS[c.id];
+          const status = getCountryStatus(c.id, progress);
+          const unlocked = isCountryUnlocked(c.id, progress);
+          const completed = status.done === 3;
+          const sizeClass = pos.size === "md" ? "w-16 h-16 md:w-20 md:h-20 text-3xl md:text-4xl" : "w-14 h-14 md:w-16 md:h-16 text-2xl md:text-3xl";
+
+          return (
+            <button key={c.id}
+              onClick={() => { sfx.click(); setSelectedId(c.id); }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 transition-all hover:scale-110 active:scale-95 anim-zoom"
+              style={{ left: `${pos.x}%`, top: `${pos.y}%`, animationDelay: `${idx * 80}ms` }}>
+              {/* Aura */}
+              {unlocked && !completed && (
+                <div className="absolute inset-0 rounded-full bg-yellow-400 opacity-40 anim-glow-gold" />
+              )}
+              {/* Le marqueur */}
+              <div className={`relative ${sizeClass} rounded-full flex items-center justify-center shadow-xl
+                ${!unlocked ? "bg-slate-400 grayscale" : completed ? `bg-gradient-to-br ${c.bgColor} ring-4 ring-yellow-400 ring-offset-2` : `bg-gradient-to-br ${c.bgColor} ring-2 ring-white`}
+                ${unlocked && !completed ? "anim-float-slow" : ""}
+              `} style={{animationDelay:`${idx * 0.2}s`}}>
+                {!unlocked ? (
+                  <Lock className="w-6 h-6 md:w-8 md:h-8 text-white" />
+                ) : (
+                  <span className="drop-shadow-lg">{c.emoji}</span>
+                )}
+                {completed && (
+                  <div className="absolute -top-2 -right-2 w-7 h-7 bg-yellow-400 rounded-full flex items-center justify-center shadow-lg ring-2 ring-white">
+                    <Crown className="w-4 h-4 text-amber-900" fill="currentColor" />
+                  </div>
+                )}
+                {/* Petites étoiles sous le marqueur pour montrer la progression */}
+                {unlocked && (
+                  <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 flex gap-0.5">
+                    {Array.from({length:3}).map((_, i) => (
+                      <Star key={i} className={`w-3 h-3 ${i < status.done ? "text-yellow-400 fill-yellow-400 drop-shadow-md" : "text-white/60"}`} strokeWidth={2.5} />
+                    ))}
+                  </div>
+                )}
+              </div>
+              {/* Étiquette du pays */}
+              <div className="absolute top-full left-1/2 -translate-x-1/2 mt-4 whitespace-nowrap">
+                <span className="font-display text-xs md:text-sm bg-white/95 backdrop-blur px-2.5 py-1 rounded-full shadow-md text-slate-800 border border-white">
+                  {c.name}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Barre du bas : actions */}
+      <div className="relative z-20 p-3 flex gap-2 justify-center">
+        <ArcadeButton onClick={() => { sfx.click(); onOpenAchievements(); }} variant="gold" size="sm" icon={Award}>
+          Succès
+        </ArcadeButton>
+        <ArcadeButton onClick={() => { sfx.click(); onOpenShop(); }} variant="primary" size="sm" icon={ShoppingBag}>
+          Boutique
+        </ArcadeButton>
+      </div>
+
+      {/* Mascot */}
+      <Parrot mood="idle" position="bottom-right" />
+
+      {/* Panneau de pays sélectionné */}
+      {selected && (
+        <Modal show={true} onClose={() => setSelectedId(null)} size="md">
+          <div className={`bg-gradient-to-br ${selected.bgColor} p-6 text-center relative overflow-hidden`}>
+            <div className="absolute -right-6 -top-6 text-[10rem] opacity-10 anim-spin-slow">{selected.emoji}</div>
+            <div className="relative">
+              <div className="text-7xl mb-3 anim-float inline-block">{selected.emoji}</div>
+              <h3 className="font-display text-3xl md:text-4xl text-white drop-shadow-md mb-1">{selected.name}</h3>
+              <p className="font-hand text-xl text-white/90">{selected.fact}</p>
+            </div>
+          </div>
+          <div className="p-6">
+            {!selectedUnlocked ? (
+              <div className="text-center py-4">
+                <Lock className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+                <p className="font-body text-slate-600 mb-3">
+                  Termine d'abord <span className="font-bold">{COUNTRIES.find(c => c.id === COUNTRY_ORDER[COUNTRY_ORDER.indexOf(selected.id) - 1]).name}</span> pour débloquer ce pays !
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="mb-4 text-center">
+                  <div className="inline-flex gap-1 mb-2">
+                    {Array.from({length:3}).map((_, i) => (
+                      <Star key={i} className={`w-8 h-8 ${i < selectedStatus.done ? "text-yellow-400 fill-yellow-400" : "text-slate-200"} drop-shadow`} strokeWidth={2.5} />
+                    ))}
+                  </div>
+                  <p className="font-body text-sm text-slate-500">
+                    {selectedStatus.done}/3 défis complétés
+                  </p>
+                </div>
+                <div className="space-y-2 mb-4">
+                  {[
+                    { key: "cap", label: "Trouve la capitale", icon: MapPin, color: "from-indigo-500 to-blue-600" },
+                    { key: "dish", label: "Reconnais le plat", icon: Utensils, color: "from-orange-500 to-pink-500" },
+                    { key: "nat", label: "Écris les habitants", icon: User, color: "from-emerald-500 to-teal-500" },
+                  ].map((chal, i) => {
+                    const done = progress.countriesCompleted[selected.id]?.[chal.key];
+                    return (
+                      <button key={chal.key}
+                        onClick={() => { sfx.click(); onSelectCountry(selected.id, chal.key); }}
+                        disabled={done}
+                        className={`w-full flex items-center gap-3 p-4 rounded-2xl transition-all
+                          ${done ? "bg-emerald-50 border-2 border-emerald-200" : `bg-gradient-to-r ${chal.color} text-white hover:scale-[1.02] active:scale-[0.98] shadow-lg`}
+                        `}>
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${done ? "bg-emerald-500" : "bg-white/25"}`}>
+                          {done ? <Check className="w-5 h-5 text-white" strokeWidth={3} /> : <chal.icon className="w-5 h-5 text-white" />}
+                        </div>
+                        <div className="flex-1 text-left">
+                          <div className={`font-display text-xs uppercase tracking-wider ${done ? "text-emerald-600" : "text-white/80"}`}>Défi {i+1}</div>
+                          <div className={`font-display text-base ${done ? "text-emerald-700" : "text-white"}`}>{chal.label}</div>
+                        </div>
+                        {!done && <ChevronRight className="w-5 h-5 text-white/80" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+};
+
+// ============================================================
+// HOOK & HELPERS POUR LES MINI-JEUX
+// ============================================================
+const useChallengeState = ({ initialLives = 3, initialTimer = 45, onEnd }) => {
+  const [lives, setLives] = useState(initialLives);
+  const [timer, setTimer] = useState(initialTimer);
+  const [combo, setCombo] = useState(0);
+  const [maxCombo, setMaxCombo] = useState(0);
+  const [correct, setCorrect] = useState(0);
+  const [wrong, setWrong] = useState(0);
+  const [state, setState] = useState("playing"); // playing | won | lost
+  const [starBursts, setStarBursts] = useState([]);
+  const [floatingPoints, setFloatingPoints] = useState(null);
+  const [showConfetti, setShowConfetti] = useState(false);
+
+  const loseLife = useCallback(() => {
+    setLives(l => {
+      const nl = l - 1;
+      if (nl <= 0) { setState("lost"); onEnd?.("lost"); }
+      return Math.max(0, nl);
+    });
+    setCombo(0);
+    setWrong(w => w + 1);
+  }, [onEnd]);
+
+  const gainPoint = useCallback(() => {
+    setCombo(c => { const nc = c + 1; setMaxCombo(m => Math.max(m, nc)); return nc; });
+    setCorrect(c => c + 1);
+  }, []);
+
+  const addStars = useCallback((x, y, count = 6) => {
+    const burstId = Date.now();
+    const bursts = Array.from({length:count}).map((_, i) => ({
+      id: `${burstId}-${i}`,
+      x: x + (Math.random() - 0.5) * 80,
+      y: y + (Math.random() - 0.5) * 40,
+      emoji: ["⭐","✨","🌟","💫"][i % 4],
+      delay: i * 40,
+    }));
+    setStarBursts(prev => [...prev, ...bursts]);
+    setTimeout(() => setStarBursts(prev => prev.filter(b => !b.id.startsWith(String(burstId)))), 1200);
+  }, []);
+
+  const addFloatingPoint = useCallback((value, x, y, options = {}) => {
+    setFloatingPoints({ id: Date.now(), value, x, y, ...options });
+    setTimeout(() => setFloatingPoints(null), 1200);
+  }, []);
+
+  const win = useCallback(() => {
+    setState("won");
+    setShowConfetti(true);
+    onEnd?.("won");
+  }, [onEnd]);
+
+  // Timer
+  useEffect(() => {
+    if (state !== "playing") return;
+    const t = setInterval(() => {
+      setTimer(prev => {
+        if (prev <= 1) { setState("lost"); onEnd?.("lost"); clearInterval(t); return 0; }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [state, onEnd]);
+
+  return {
+    lives, timer, combo, maxCombo, correct, wrong, state,
+    starBursts, floatingPoints, showConfetti,
+    loseLife, gainPoint, addStars, addFloatingPoint, win,
+    setLives, setTimer,
+  };
+};
+
+// Récompense aléatoire (pièces + XP)
+const computeReward = ({ correct, wrong, maxCombo, time, timeLimit, perfect }) => {
+  const baseCoins = 20 + correct * 5;
+  const comboBonus = maxCombo * 3;
+  const timeBonus = Math.floor((time / timeLimit) * 10);
+  const perfectBonus = perfect ? 30 : 0;
+  const coins = baseCoins + comboBonus + timeBonus + perfectBonus;
+  const xp = 15 + correct * 3 + maxCombo * 2 + (perfect ? 20 : 0);
+  const gems = perfect ? 1 : 0;
+  return { coins, xp, gems };
+};
+
+// ============================================================
+// ÉCRAN DE VICTOIRE D'UN DÉFI
+// ============================================================
+const ChallengeVictoryScreen = ({ country, challenge, reward, stats, onContinue }) => (
+  <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden"
+       style={{background:"linear-gradient(180deg, #fef3c7 0%, #fde68a 50%, #fbbf24 100%)"}}>
+    <Confetti show={true} intensity={2} />
+
+    <div className="relative max-w-md w-full text-center anim-slidein">
+      {/* Grande étoile étincelante */}
+      <div className="relative mb-4 inline-block">
+        <div className="text-8xl anim-pop-big drop-shadow-2xl">⭐</div>
+        <div className="absolute inset-0 text-8xl anim-spin-slow opacity-30">✨</div>
+      </div>
+
+      <h2 className="font-display text-5xl text-amber-900 drop-shadow-[0_4px_0_rgba(255,255,255,0.8)] mb-2 anim-big-text">
+        ¡VICTORIA!
+      </h2>
+      <p className="font-hand text-2xl text-amber-800 mb-6">
+        Défi "{challenge}" réussi !
+      </p>
+
+      {/* Récompenses */}
+      <div className="bg-white/90 backdrop-blur rounded-[2rem] shadow-2xl p-5 mb-4 border-4 border-yellow-300">
+        <div className="font-display text-xs uppercase tracking-widest text-slate-500 mb-3">Récompenses</div>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="bg-amber-50 rounded-2xl p-3 anim-zoom" style={{animationDelay:"0.2s"}}>
+            <div className="text-3xl mb-1">🪙</div>
+            <div className="font-display text-2xl text-amber-700">+{reward.coins}</div>
+            <div className="font-body text-[10px] uppercase tracking-wider text-amber-600">Pièces</div>
+          </div>
+          <div className="bg-indigo-50 rounded-2xl p-3 anim-zoom" style={{animationDelay:"0.35s"}}>
+            <div className="text-3xl mb-1">✨</div>
+            <div className="font-display text-2xl text-indigo-700">+{reward.xp}</div>
+            <div className="font-body text-[10px] uppercase tracking-wider text-indigo-600">XP</div>
+          </div>
+          <div className="bg-purple-50 rounded-2xl p-3 anim-zoom" style={{animationDelay:"0.5s"}}>
+            <div className="text-3xl mb-1">💎</div>
+            <div className="font-display text-2xl text-purple-700">+{reward.gems}</div>
+            <div className="font-body text-[10px] uppercase tracking-wider text-purple-600">Gemmes</div>
+          </div>
+        </div>
+        {stats.perfect && (
+          <div className="mt-3 inline-flex items-center gap-2 bg-gradient-to-r from-yellow-400 to-amber-500 text-amber-900 font-display text-sm px-4 py-1.5 rounded-full shadow-md anim-pop">
+            <Sparkles className="w-4 h-4" /> SANS FAUTE !
+          </div>
+        )}
+      </div>
+
+      <ArcadeButton onClick={onContinue} variant="success" size="xl" className="w-full" icon={ChevronRight}>
+        CONTINUER
+      </ArcadeButton>
+    </div>
+  </div>
+);
+
+// ============================================================
+// ÉCRAN DE DÉFAITE
+// ============================================================
+const ChallengeDefeatScreen = ({ onRetry, onMenu, reason }) => (
+  <div className="min-h-screen flex items-center justify-center p-4"
+       style={{background:"linear-gradient(180deg, #fecaca 0%, #fca5a5 50%, #ef4444 100%)"}}>
+    <div className="max-w-sm w-full bg-white rounded-[2rem] shadow-2xl p-6 text-center anim-pop-big">
+      <div className="text-7xl mb-3 anim-wiggle">😢</div>
+      <h2 className="font-display text-3xl text-red-700 mb-2">¡Ay caramba!</h2>
+      <p className="font-body text-slate-600 mb-5">
+        {reason === "timeout" ? "Le temps est écoulé..." : "Plus de vies... mais tu vas y arriver !"}
+      </p>
+      <div className="space-y-2">
+        <ArcadeButton onClick={onRetry} variant="warning" size="lg" className="w-full" icon={RotateCcw}>
+          RÉESSAYER
+        </ArcadeButton>
+        <ArcadeButton onClick={onMenu} variant="neutral" size="md" className="w-full" icon={MapIcon}>
+          Retour à la carte
+        </ArcadeButton>
+      </div>
+    </div>
+  </div>
+);
+
+// ============================================================
+// DÉFI 1 : QUIZ CAPITALES (QCM rapide)
+// ============================================================
+const CapitalQuizGame = ({ country, muted, onComplete, onBack }) => {
+  // Génère 5 questions: le pays en cours + 4 distracteurs au hasard
+  const questions = useMemo(() => {
+    const rounds = 5;
+    const qs = [];
+    for (let i = 0; i < rounds; i++) {
+      const target = i === 0 ? country : randomChoice(COUNTRIES);
+      const distractors = shuffle(COUNTRIES.filter(c => c.id !== target.id)).slice(0, 3);
+      const choices = shuffle([target, ...distractors]);
+      qs.push({ target, choices });
+    }
+    return qs;
+  }, [country]);
+
+  const [roundIdx, setRoundIdx] = useState(0);
+  const [answered, setAnswered] = useState(null); // {choiceId, correct}
+  const [reward, setReward] = useState(null);
+  const [stats, setStats] = useState(null);
+
+  const ch = useChallengeState({
+    initialLives: 3,
+    initialTimer: 40,
+    onEnd: (result) => {
+      if (result === "won") {
+        const perfect = ch.wrong === 0;
+        const r = computeReward({ correct: ch.correct, wrong: ch.wrong, maxCombo: ch.maxCombo, time: ch.timer, timeLimit: 40, perfect });
+        setReward(r);
+        setStats({ perfect });
+      }
+    },
+  });
+
+  const currentQ = questions[roundIdx];
+  const isLast = roundIdx === questions.length - 1;
+
+  const handleChoice = (choice, e) => {
+    if (answered) return;
+    const isCorrect = choice.id === currentQ.target.id;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const midX = rect.left + rect.width / 2;
+    const midY = rect.top + rect.height / 2;
+
+    setAnswered({ choiceId: choice.id, correct: isCorrect });
+
+    if (isCorrect) {
+      ch.gainPoint();
+      if (!muted) sfx.correct();
+      vibrate(40);
+      ch.addStars(midX, midY);
+      const points = 10 + ch.combo * 2;
+      ch.addFloatingPoint(points, midX, midY, { unit: " pts" });
+      speak(`${randomChoice(ENCOURAGEMENTS)} ${currentQ.target.cap}`, muted);
+
+      setTimeout(() => {
+        if (isLast) ch.win();
+        else { setRoundIdx(i => i + 1); setAnswered(null); }
+      }, 1100);
+    } else {
+      ch.loseLife();
+      if (!muted) sfx.wrong();
+      vibrate([50, 50, 50]);
+      setTimeout(() => {
+        if (ch.lives > 1) {
+          // Continue but mark wrong answer
+          if (isLast) ch.win();
+          else { setRoundIdx(i => i + 1); setAnswered(null); }
+        }
+      }, 1200);
+    }
+  };
+
+  if (ch.state === "won" && reward) {
+    return <ChallengeVictoryScreen
+      country={country}
+      challenge="Capitales"
+      reward={reward}
+      stats={stats}
+      onContinue={() => onComplete({ reward, stats, challengeKey: "cap", perfect: stats.perfect })}
+    />;
+  }
+  if (ch.state === "lost") {
+    return <ChallengeDefeatScreen onRetry={onBack} onMenu={onBack} reason={ch.timer === 0 ? "timeout" : "lives"} />;
+  }
+
+  return (
+    <div className="min-h-screen relative overflow-hidden p-3" style={{background:"linear-gradient(180deg, #ddd6fe 0%, #e0e7ff 50%, #f1f5f9 100%)"}}>
+      <Confetti show={ch.showConfetti} />
+      <FloatingPoints points={ch.floatingPoints} />
+      <StarBurst bursts={ch.starBursts} />
+
+      {/* Header */}
+      <div className="flex items-center justify-between mb-3">
+        <ArcadeButton onClick={onBack} variant="neutral" size="sm" icon={ArrowLeft}>Retour</ArcadeButton>
+        <div className="text-center">
+          <div className="font-display text-xs uppercase tracking-widest text-indigo-500">Défi Capitales</div>
+          <div className="font-display text-lg text-slate-800">{roundIdx + 1} / {questions.length}</div>
+        </div>
+        <div className="w-[80px]" />
+      </div>
+
+      <MiniHUD lives={ch.lives} maxLives={3} combo={ch.combo} timer={ch.timer} />
+
+      {/* Progress rounds */}
+      <div className="flex gap-1 mb-5">
+        {questions.map((_, i) => (
+          <div key={i} className={`flex-1 h-1.5 rounded-full ${i < roundIdx ? "bg-emerald-400" : i === roundIdx ? "bg-indigo-500 anim-breathe" : "bg-slate-200"}`} />
+        ))}
+      </div>
+
+      {/* Question */}
+      <div className="bg-white rounded-[2rem] shadow-xl p-6 mb-4 text-center relative overflow-hidden border-4 border-indigo-200 anim-zoom" key={roundIdx}>
+        <div className="absolute -right-8 -top-8 text-[8rem] opacity-10 anim-spin-slow">{currentQ.target.emoji}</div>
+        <div className="relative">
+          <div className="text-6xl mb-3 anim-float inline-block">{currentQ.target.emoji}</div>
+          <p className="font-hand text-xl text-indigo-500 mb-1">Quelle est la capitale de...</p>
+          <h2 className="font-display text-3xl md:text-4xl text-slate-800 mb-1 drop-shadow-sm">
+            {currentQ.target.name}
+          </h2>
+          <p className="font-body text-sm text-slate-400 italic">"{currentQ.target.fact}"</p>
+        </div>
+      </div>
+
+      {/* 4 choix */}
+      <div className="grid grid-cols-2 gap-3 max-w-md mx-auto">
+        {currentQ.choices.map((choice, idx) => {
+          const isChosen = answered?.choiceId === choice.id;
+          const showCorrect = answered && choice.id === currentQ.target.id;
+          const showWrong = isChosen && !answered.correct;
+          return (
+            <button key={choice.id}
+              onClick={(e) => handleChoice(choice, e)}
+              disabled={!!answered}
+              className={`relative p-4 rounded-3xl font-display text-base md:text-lg transition-all shadow-lg anim-slidein border-4
+                ${showCorrect ? "bg-emerald-500 border-emerald-700 text-white scale-105 anim-glow-pulse" : ""}
+                ${showWrong ? "bg-red-500 border-red-700 text-white anim-shake" : ""}
+                ${!answered ? "bg-white border-white hover:border-indigo-300 hover:scale-[1.03] active:scale-95 text-slate-800" : ""}
+                ${answered && !showCorrect && !showWrong ? "bg-slate-100 border-slate-200 text-slate-400 opacity-50" : ""}
+              `}
+              style={{animationDelay:`${idx * 80}ms`}}>
+              {showCorrect && <Check className="absolute top-2 right-2 w-5 h-5" strokeWidth={3} />}
+              {showWrong && <X className="absolute top-2 right-2 w-5 h-5" strokeWidth={3} />}
+              {choice.cap}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// DÉFI 2 : SWIPE PLATS — style cartes à balayer
+// ============================================================
+const DishSwipeGame = ({ country, muted, onComplete, onBack }) => {
+  // 6 cartes : mix vrai/faux
+  const cards = useMemo(() => {
+    const list = [];
+    // 3 vraies associations
+    const trueShuffled = shuffle(COUNTRIES).slice(0, 3);
+    trueShuffled.forEach(c => list.push({ country: c, dish: c.dish, correct: true, id: `t-${c.id}` }));
+    // 3 fausses
+    const fakeCountries = shuffle(COUNTRIES).slice(0, 3);
+    fakeCountries.forEach(c => {
+      const other = randomChoice(COUNTRIES.filter(x => x.id !== c.id));
+      list.push({ country: c, dish: other.dish, correct: false, id: `f-${c.id}-${other.id}` });
+    });
+    // On garantit que le 'country' courant apparaît au moins une fois (en vrai)
+    if (!list.some(x => x.country.id === country.id && x.correct)) {
+      list[0] = { country, dish: country.dish, correct: true, id: `t-${country.id}` };
+    }
+    return shuffle(list);
+  }, [country]);
+
+  const [cardIdx, setCardIdx] = useState(0);
+  const [dragX, setDragX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [exiting, setExiting] = useState(null); // "left" | "right" | null
+  const [reward, setReward] = useState(null);
+  const [stats, setStats] = useState(null);
+  const cardRef = useRef(null);
+  const startX = useRef(0);
+
+  const ch = useChallengeState({
+    initialLives: 3,
+    initialTimer: 45,
+    onEnd: (result) => {
+      if (result === "won") {
+        const perfect = ch.wrong === 0;
+        const r = computeReward({ correct: ch.correct, wrong: ch.wrong, maxCombo: ch.maxCombo, time: ch.timer, timeLimit: 45, perfect });
+        setReward(r);
+        setStats({ perfect });
+      }
+    },
+  });
+
+  const current = cards[cardIdx];
+  const isLast = cardIdx === cards.length - 1;
+
+  const judge = (guessYes) => {
+    if (exiting || !current) return;
+    const isCorrect = (guessYes && current.correct) || (!guessYes && !current.correct);
+    setExiting(guessYes ? "right" : "left");
+
+    if (isCorrect) {
+      ch.gainPoint();
+      if (!muted) sfx.correct();
+      vibrate(40);
+      const rect = cardRef.current?.getBoundingClientRect();
+      if (rect) {
+        ch.addStars(rect.left + rect.width/2, rect.top + rect.height/2);
+        ch.addFloatingPoint(10 + ch.combo * 2, rect.left + rect.width/2, rect.top + rect.height/2, { unit: " pts" });
+      }
+      if (isLast) speak(`${randomChoice(ENCOURAGEMENTS)}`, muted);
+    } else {
+      ch.loseLife();
+      if (!muted) sfx.wrong();
+      vibrate([50, 50, 50]);
+    }
+
+    setTimeout(() => {
+      if (isLast) { ch.win(); return; }
+      setCardIdx(i => i + 1);
+      setExiting(null);
+      setDragX(0);
+    }, 500);
+  };
+
+  // Drag handlers (mouse + touch)
+  const onPointerDown = (e) => {
+    if (exiting) return;
+    setIsDragging(true);
+    startX.current = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
+  };
+  const onPointerMove = (e) => {
+    if (!isDragging) return;
+    const x = e.clientX ?? e.touches?.[0]?.clientX ?? 0;
+    setDragX(x - startX.current);
+  };
+  const onPointerUp = () => {
+    if (!isDragging) return;
+    setIsDragging(false);
+    if (dragX > 100) judge(true);
+    else if (dragX < -100) judge(false);
+    else setDragX(0);
+  };
+
+  if (ch.state === "won" && reward) {
+    return <ChallengeVictoryScreen country={country} challenge="Cuisine" reward={reward} stats={stats}
+      onContinue={() => onComplete({ reward, stats, challengeKey: "dish", perfect: stats.perfect })} />;
+  }
+  if (ch.state === "lost") {
+    return <ChallengeDefeatScreen onRetry={onBack} onMenu={onBack} reason={ch.timer === 0 ? "timeout" : "lives"} />;
+  }
+
+  // Rotation selon le drag pour effet "carte qui s'incline"
+  const rotation = dragX * 0.08;
+  const opacity = 1 - Math.min(Math.abs(dragX) / 300, 0.4);
+  const swipeHint = dragX > 50 ? "yes" : dragX < -50 ? "no" : null;
+
+  return (
+    <div className="min-h-screen relative overflow-hidden p-3" style={{background:"linear-gradient(180deg, #fed7aa 0%, #fdba74 50%, #fb923c 100%)"}}>
+      <Confetti show={ch.showConfetti} />
+      <FloatingPoints points={ch.floatingPoints} />
+      <StarBurst bursts={ch.starBursts} />
+
+      {/* Header */}
+      <div className="flex items-center justify-between mb-3">
+        <ArcadeButton onClick={onBack} variant="neutral" size="sm" icon={ArrowLeft}>Retour</ArcadeButton>
+        <div className="text-center">
+          <div className="font-display text-xs uppercase tracking-widest text-orange-700">Défi Cuisine</div>
+          <div className="font-display text-lg text-slate-800">{cardIdx + 1} / {cards.length}</div>
+        </div>
+        <div className="w-[80px]" />
+      </div>
+
+      <MiniHUD lives={ch.lives} maxLives={3} combo={ch.combo} timer={ch.timer} />
+
+      {/* Instruction */}
+      <div className="text-center mb-4">
+        <p className="font-hand text-2xl text-orange-900 drop-shadow-sm">
+          Ce plat est-il vraiment de ce pays ?
+        </p>
+        <p className="font-body text-xs text-orange-700 mt-1">
+          👈 Glisse à gauche pour NON · OUI pour glisser à droite 👉
+        </p>
+      </div>
+
+      {/* Stack de cartes */}
+      <div className="relative max-w-sm mx-auto" style={{height: "400px"}}>
+        {/* Carte du dessous (suivante) */}
+        {cards[cardIdx + 1] && (
+          <div className="absolute inset-0 bg-white rounded-[2.5rem] shadow-xl scale-95 opacity-60" />
+        )}
+
+        {/* Carte actuelle */}
+        {current && (
+          <div
+            ref={cardRef}
+            onMouseDown={onPointerDown}
+            onMouseMove={onPointerMove}
+            onMouseUp={onPointerUp}
+            onMouseLeave={onPointerUp}
+            onTouchStart={onPointerDown}
+            onTouchMove={onPointerMove}
+            onTouchEnd={onPointerUp}
+            className={`absolute inset-0 bg-white rounded-[2.5rem] shadow-2xl p-6 text-center select-none border-4 border-orange-200
+              ${exiting === "right" ? "transition-all duration-500" : ""}
+              ${exiting === "left" ? "transition-all duration-500" : ""}
+              ${!exiting && !isDragging ? "transition-transform duration-200" : ""}
+              cursor-grab active:cursor-grabbing
+            `}
+            style={{
+              transform: exiting === "right"
+                ? "translateX(150%) rotate(30deg)"
+                : exiting === "left"
+                ? "translateX(-150%) rotate(-30deg)"
+                : `translateX(${dragX}px) rotate(${rotation}deg)`,
+              opacity: exiting ? 0 : opacity,
+            }}
+          >
+            {/* Stamp visible pendant drag */}
+            {swipeHint === "yes" && (
+              <div className="absolute top-8 right-8 border-4 border-emerald-500 text-emerald-500 font-display text-3xl px-4 py-1 rounded-xl rotate-12 pointer-events-none">
+                ¡SÍ!
+              </div>
+            )}
+            {swipeHint === "no" && (
+              <div className="absolute top-8 left-8 border-4 border-red-500 text-red-500 font-display text-3xl px-4 py-1 rounded-xl -rotate-12 pointer-events-none">
+                ¡NO!
+              </div>
+            )}
+
+            <div className="flex flex-col items-center justify-center h-full">
+              <div className="text-8xl mb-3 anim-float drop-shadow-lg">{current.country.emoji}</div>
+              <h3 className="font-display text-2xl text-slate-800 mb-1">{current.country.name}</h3>
+              <div className="my-4 w-16 h-1 bg-orange-200 rounded-full" />
+              <p className="font-hand text-3xl text-orange-700 mb-1">¿Se come...</p>
+              <div className="inline-flex items-center gap-2 bg-amber-50 rounded-2xl px-5 py-3 border-2 border-amber-200 shadow-inner">
+                <Utensils className="w-6 h-6 text-amber-600" />
+                <span className="font-display text-2xl text-amber-800">{current.dish}</span>
+              </div>
+              <p className="font-hand text-3xl text-orange-700 mt-1">...allá?</p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Boutons OUI/NON */}
+      <div className="flex gap-3 max-w-sm mx-auto mt-4">
+        <button
+          onClick={() => judge(false)}
+          disabled={!!exiting}
+          className="flex-1 bg-gradient-to-b from-red-400 to-red-600 text-white rounded-3xl py-4 shadow-lg border-b-4 border-red-800 font-display text-xl hover:scale-105 active:scale-95 active:translate-y-0.5 active:border-b-2 transition-all disabled:opacity-50">
+          <span className="flex items-center justify-center gap-2">
+            <X className="w-6 h-6" strokeWidth={3} /> NON
+          </span>
+        </button>
+        <button
+          onClick={() => judge(true)}
+          disabled={!!exiting}
+          className="flex-1 bg-gradient-to-b from-emerald-400 to-emerald-600 text-white rounded-3xl py-4 shadow-lg border-b-4 border-emerald-800 font-display text-xl hover:scale-105 active:scale-95 active:translate-y-0.5 active:border-b-2 transition-all disabled:opacity-50">
+          <span className="flex items-center justify-center gap-2">
+            <Check className="w-6 h-6" strokeWidth={3} /> OUI
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// DÉFI 3 : TOUR DE BLOCS (construire le nom des habitants)
+// ============================================================
+const BlockTowerGame = ({ country, muted, onComplete, onBack }) => {
+  const target = country.nat;
+  const [pool, setPool] = useState([]);
+  const [placed, setPlaced] = useState([]); // blocs empilés (du bas vers le haut)
+  const [feedback, setFeedback] = useState(null); // "correct" | "wrong"
+  const [shakeIdx, setShakeIdx] = useState(null);
+  const [hintUsed, setHintUsed] = useState(false);
+  const [hintLetter, setHintLetter] = useState(null);
+  const [reward, setReward] = useState(null);
+  const [stats, setStats] = useState(null);
+
+  const ch = useChallengeState({
+    initialLives: 3,
+    initialTimer: 60,
+    onEnd: (result) => {
+      if (result === "won") {
+        const perfect = ch.wrong === 0;
+        const r = computeReward({ correct: ch.correct, wrong: ch.wrong, maxCombo: ch.maxCombo, time: ch.timer, timeLimit: 60, perfect });
+        setReward(r);
+        setStats({ perfect });
+      }
+    },
+  });
+
+  useEffect(() => {
+    setPool(shuffle(target.split("").map((l, i) => ({ letter: l, id: `${i}`, used: false }))));
+  }, [target]);
+
+  const handlePlace = (poolItem) => {
+    if (poolItem.used || feedback || placed.length >= target.length) return;
+    if (!muted) sfx.place();
+    vibrate(20);
+    setPool(prev => prev.map(p => p.id === poolItem.id ? { ...p, used: true } : p));
+    const newPlaced = [...placed, poolItem];
+    setPlaced(newPlaced);
+    const pos = newPlaced.length - 1;
+    if (poolItem.letter.toLowerCase() !== target[pos].toLowerCase()) {
+      setShakeIdx(pos); setTimeout(() => setShakeIdx(null), 500);
+    }
+    if (newPlaced.length === target.length) {
+      const word = newPlaced.map(p => p.letter).join("");
+      if (word.toLowerCase() === target.toLowerCase()) {
+        setFeedback("correct");
+        ch.gainPoint();
+        if (!muted) { sfx.correct(); sfx.levelUp(); }
+        vibrate(80);
+        speak(`${randomChoice(ENCOURAGEMENTS)} ${target}`, muted);
+        ch.addFloatingPoint(30 + ch.combo * 5, window.innerWidth / 2, window.innerHeight / 2 - 40, { unit: " pts" });
+        setTimeout(() => ch.win(), 1500);
+      } else {
+        setFeedback("wrong");
+        ch.loseLife();
+        if (!muted) sfx.wrong();
+        vibrate([50, 50, 50]);
+        setTimeout(() => {
+          setPlaced([]);
+          setPool(prev => prev.map(p => ({ ...p, used: false })));
+          setFeedback(null);
+        }, 900);
+      }
+    }
+  };
+
+  const handleRemove = (idx) => {
+    if (feedback) return;
+    const item = placed[idx];
+    if (!item) return;
+    if (!muted) sfx.click();
+    setPlaced(prev => prev.filter((_, i) => i !== idx));
+    setPool(prev => prev.map(p => p.id === item.id ? { ...p, used: false } : p));
+  };
+
+  const useHint = () => {
+    if (hintUsed || feedback) return;
+    const pos = placed.length;
+    if (pos >= target.length) return;
+    setHintLetter({ pos, letter: target[pos] });
+    setHintUsed(true);
+    if (!muted) sfx.click();
+    setTimeout(() => setHintLetter(null), 2500);
+  };
+
+  if (ch.state === "won" && reward) {
+    return <ChallengeVictoryScreen country={country} challenge="Habitants" reward={reward} stats={stats}
+      onContinue={() => onComplete({ reward, stats, challengeKey: "nat", perfect: stats.perfect })} />;
+  }
+  if (ch.state === "lost") {
+    return <ChallengeDefeatScreen onRetry={onBack} onMenu={onBack} reason={ch.timer === 0 ? "timeout" : "lives"} />;
+  }
+
+  return (
+    <div className="min-h-screen relative overflow-hidden p-3" style={{background:"linear-gradient(180deg, #a7f3d0 0%, #6ee7b7 50%, #34d399 100%)"}}>
+      <Confetti show={ch.showConfetti} />
+      <FloatingPoints points={ch.floatingPoints} />
+      <StarBurst bursts={ch.starBursts} />
+
+      <div className="flex items-center justify-between mb-3">
+        <ArcadeButton onClick={onBack} variant="neutral" size="sm" icon={ArrowLeft}>Retour</ArcadeButton>
+        <div className="text-center">
+          <div className="font-display text-xs uppercase tracking-widest text-emerald-700">Défi Habitants</div>
+          <div className="font-display text-lg text-slate-800">Construis la tour</div>
+        </div>
+        <div className="w-[80px]" />
+      </div>
+
+      <MiniHUD lives={ch.lives} maxLives={3} combo={ch.combo} timer={ch.timer} />
+
+      {/* Consigne */}
+      <div className="bg-white rounded-[2rem] shadow-xl p-4 mb-4 text-center border-4 border-emerald-200">
+        <div className="flex items-center justify-center gap-2 mb-1">
+          <div className="text-5xl anim-float inline-block">{country.emoji}</div>
+          <button onClick={() => speak(country.name, muted)} className="w-8 h-8 bg-emerald-100 hover:bg-emerald-200 rounded-full flex items-center justify-center transition-all hover:scale-110">
+            <Volume2 className="w-4 h-4 text-emerald-700" />
+          </button>
+        </div>
+        <p className="font-hand text-lg text-emerald-700">Comment appelle-t-on les habitants de</p>
+        <h2 className="font-display text-2xl md:text-3xl text-emerald-900 drop-shadow-sm">{country.name} ?</h2>
+      </div>
+
+      {/* Zone de la tour */}
+      <div className="bg-gradient-to-b from-sky-100 to-amber-50 rounded-[2rem] shadow-xl p-4 mb-4 border-4 border-sky-200 relative overflow-hidden">
+        <div className="absolute inset-0 bg-sky-100/30 texture-noise" />
+        <div className="relative flex flex-col items-center justify-end" style={{minHeight: `${Math.max(target.length * 48, 140)}px`}}>
+          <div className={`flex flex-col-reverse items-center gap-1 ${feedback === "wrong" ? "anim-shake" : ""}`}>
+            {target.split("").map((_, i) => {
+              const placedItem = placed[i];
+              const isShake = shakeIdx === i;
+              const isCorrect = feedback === "correct";
+              const isWrong = feedback === "wrong";
+              const isHint = hintLetter?.pos === i && !placedItem;
+              if (!placedItem && !isHint) {
+                return <div key={i} className="w-11 h-10 md:w-12 md:h-11 rounded-xl border-2 border-dashed border-slate-300 bg-white/50" />;
+              }
+              const blockClass = isCorrect ? "block-3d-green" : isWrong ? "block-3d-red" : "block-3d";
+              return (
+                <button key={i}
+                  onClick={() => placedItem && !isCorrect && handleRemove(i)}
+                  disabled={!placedItem || isCorrect}
+                  className={`w-11 h-10 md:w-12 md:h-11 rounded-xl font-display text-lg md:text-xl text-white flex items-center justify-center transition-all
+                    ${isHint ? "bg-yellow-200 border-2 border-yellow-500 text-yellow-900" : blockClass}
+                    ${!isCorrect ? "anim-block-drop hover:scale-95 active:scale-90 cursor-pointer" : "anim-pop"}
+                    ${isShake && !isWrong && !isCorrect ? "anim-wiggle" : ""}
+                  `}
+                  style={{ animationDelay: isCorrect ? `${i * 60}ms` : undefined }}>
+                  {(placedItem?.letter || (isHint ? hintLetter.letter : "")).toUpperCase()}
+                </button>
+              );
+            })}
+          </div>
+          <div className="w-full max-w-[200px] h-2 bg-gradient-to-r from-amber-700 via-amber-600 to-amber-700 rounded-full mt-2 shadow-md" />
+          <div className="w-full max-w-[200px] h-1 bg-amber-900/50 rounded-full" />
+        </div>
+      </div>
+
+      {/* Réserve */}
+      <div className="bg-white rounded-[1.5rem] shadow-lg p-3 border-2 border-emerald-100">
+        <div className="flex items-center justify-between mb-2">
+          <span className="font-display text-xs uppercase tracking-widest text-slate-500">🧱 Réserve</span>
+          <button onClick={useHint} disabled={hintUsed} className={`text-xs font-display px-3 py-1 rounded-full ${hintUsed ? "bg-slate-100 text-slate-400" : "bg-yellow-100 text-yellow-700 hover:bg-yellow-200 hover:scale-105"}`}>
+            💡 Indice
+          </button>
+        </div>
+        <div className="flex flex-wrap justify-center gap-1.5">
+          {pool.map(p => (
+            <button key={p.id} disabled={p.used || feedback} onClick={() => handlePlace(p)}
+              className={`w-11 h-11 md:w-12 md:h-12 rounded-xl font-display text-lg md:text-xl transition-all select-none
+                ${p.used ? "bg-slate-100 text-slate-300 shadow-inner" : "block-3d-blue text-white hover:scale-110 hover:-translate-y-1 hover:rotate-3 active:scale-95"}
+              `}>
+              {p.letter.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// BOUTIQUE
+// ============================================================
+const ShopModal = ({ show, onClose, progress, onBuy }) => (
+  <Modal show={show} onClose={onClose} size="lg">
+    <div className="bg-gradient-to-br from-amber-400 to-orange-500 p-5">
+      <div className="flex items-center gap-3 text-white">
+        <ShoppingBag className="w-7 h-7" />
+        <h2 className="font-display text-2xl drop-shadow-md">Boutique</h2>
+      </div>
+      <p className="font-hand text-lg text-white/90 mt-1">Dépense tes pièces !</p>
+    </div>
+    <div className="p-4">
+      <div className="flex items-center justify-center gap-4 mb-4 bg-amber-50 rounded-2xl py-3">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 bg-gradient-to-br from-yellow-400 to-amber-600 rounded-full flex items-center justify-center">
+            <Coins className="w-4 h-4 text-amber-900" strokeWidth={3} />
+          </div>
+          <span className="font-display text-xl text-amber-700">{progress.coins}</span>
+        </div>
+        <div className="w-px h-6 bg-amber-200" />
+        <div className="flex items-center gap-2">
+          <Gem className="w-5 h-5 text-purple-500" fill="currentColor" />
+          <span className="font-display text-xl text-purple-700">{progress.gems}</span>
+        </div>
+      </div>
+      <div className="space-y-2">
+        {SHOP_ITEMS.map((item, i) => {
+          const owned = progress.inventory[item.id] || 0;
+          const canBuy = progress.coins >= item.cost;
+          return (
+            <div key={item.id} className="flex items-center gap-3 p-3 bg-white rounded-2xl border-2 border-slate-100 anim-slide-left" style={{animationDelay:`${i * 60}ms`}}>
+              <div className="text-4xl shrink-0">{item.icon}</div>
+              <div className="flex-1 min-w-0">
+                <div className="font-display text-slate-800">{item.name}</div>
+                <div className="font-body text-xs text-slate-500">{item.desc}</div>
+                {owned > 0 && <div className="font-body text-[10px] text-emerald-600 font-bold mt-0.5">En stock : {owned}</div>}
+              </div>
+              <button onClick={() => onBuy(item)} disabled={!canBuy}
+                className={`shrink-0 px-4 py-2 rounded-2xl font-display text-sm flex items-center gap-1.5 border-b-2 transition-all
+                  ${canBuy ? "bg-gradient-to-b from-yellow-400 to-amber-500 text-amber-900 border-amber-700 hover:scale-105 active:scale-95 active:translate-y-0.5 active:border-b-0" : "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"}`}>
+                <Coins className="w-4 h-4" /> {item.cost}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  </Modal>
+);
+
+// ============================================================
+// ACHIEVEMENTS
+// ============================================================
+const AchievementsModal = ({ show, onClose, progress }) => {
+  const unlocked = new Set(progress.achievements);
+  return (
+    <Modal show={show} onClose={onClose} size="lg">
+      <div className="bg-gradient-to-br from-purple-500 to-indigo-600 p-5">
+        <div className="flex items-center gap-3 text-white">
+          <Award className="w-7 h-7" />
+          <h2 className="font-display text-2xl drop-shadow-md">Succès</h2>
+        </div>
+        <p className="font-hand text-lg text-white/90 mt-1">{unlocked.size} / {ACHIEVEMENTS.length} débloqués</p>
+      </div>
+      <div className="p-4 max-h-[60vh] overflow-y-auto hide-scrollbar">
+        <div className="grid grid-cols-2 gap-2">
+          {ACHIEVEMENTS.map((a, i) => {
+            const got = unlocked.has(a.id);
+            return (
+              <div key={a.id} className={`p-3 rounded-2xl text-center transition-all anim-zoom ${got ? "bg-gradient-to-br from-yellow-50 to-amber-100 border-2 border-yellow-300" : "bg-slate-50 border-2 border-slate-200 opacity-60"}`} style={{animationDelay:`${i * 50}ms`}}>
+                <div className={`text-3xl mb-1 ${got ? "" : "grayscale"}`}>{a.icon}</div>
+                <div className="font-display text-sm text-slate-800">{a.title}</div>
+                <div className="font-body text-[10px] text-slate-500 leading-tight mt-0.5">{a.desc}</div>
+                {got && <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-display text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">+{a.xp} XP</div>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+// ============================================================
+// NOTIFICATION D'ACHIEVEMENT DÉBLOQUÉ
+// ============================================================
+const AchievementToast = ({ achievement, onClose }) => {
+  useEffect(() => {
+    sfx.achievement();
+    const t = setTimeout(onClose, 3500);
+    return () => clearTimeout(t);
+  }, [onClose]);
+  return (
+    <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-full max-w-sm px-4 anim-slidein">
+      <div className="bg-gradient-to-r from-yellow-400 via-amber-400 to-orange-400 rounded-[2rem] shadow-2xl p-4 flex items-center gap-3 border-4 border-white">
+        <div className="text-5xl anim-wiggle">{achievement.icon}</div>
+        <div className="flex-1">
+          <div className="font-display text-xs uppercase tracking-wider text-amber-900">Succès débloqué !</div>
+          <div className="font-display text-lg text-amber-950">{achievement.title}</div>
+          <div className="font-body text-xs text-amber-800">+{achievement.xp} XP</div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// LEVEL UP TOAST
+// ============================================================
+const LevelUpToast = ({ level, onClose }) => {
+  useEffect(() => {
+    sfx.levelUp();
+    const t = setTimeout(onClose, 3000);
+    return () => clearTimeout(t);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm" onClick={onClose}>
+      <div className="relative anim-pop-big">
+        <div className="text-center">
+          <div className="text-9xl mb-4 anim-heartbeat">⭐</div>
+          <h2 className="font-display text-5xl text-white drop-shadow-[0_4px_0_rgba(0,0,0,0.5)]">LEVEL UP</h2>
+          <div className="mt-3 inline-block bg-gradient-to-r from-yellow-400 to-orange-500 rounded-full px-6 py-2 shadow-xl">
+            <span className="font-display text-3xl text-white">Niveau {level}</span>
+          </div>
+          <p className="font-hand text-2xl text-white mt-4 drop-shadow-md">¡Felicitaciones!</p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// COUNTRY COMPLETED CELEBRATION
+// ============================================================
+const CountryCompleteToast = ({ country, onClose }) => {
+  useEffect(() => {
+    sfx.unlock();
+    const t = setTimeout(onClose, 4000);
+    return () => clearTimeout(t);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+      <Confetti show={true} intensity={2.5} />
+      <div className="relative max-w-md w-full anim-pop-big">
+        <div className={`bg-gradient-to-br ${country.bgColor} rounded-[3rem] shadow-2xl p-8 text-center border-4 border-white relative overflow-hidden`}>
+          <div className="absolute -right-10 -top-10 text-[12rem] opacity-10 anim-spin-slow">{country.emoji}</div>
+          <div className="relative">
+            <Crown className="w-16 h-16 text-yellow-300 mx-auto mb-2 drop-shadow-lg anim-heartbeat" fill="currentColor" />
+            <div className="text-7xl mb-3 anim-float">{country.emoji}</div>
+            <h2 className="font-display text-3xl text-white drop-shadow-[0_4px_0_rgba(0,0,0,0.3)] mb-1">¡LIBERADO!</h2>
+            <p className="font-hand text-2xl text-white/90 mb-2">{country.name}</p>
+            <p className="font-body text-sm text-white/80 italic">"{country.fact}"</p>
+            <button onClick={onClose} className="mt-5 bg-white text-slate-800 font-display px-6 py-2 rounded-full shadow-lg hover:scale-105 active:scale-95 transition-transform">
+              CONTINUER →
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================
+// APP PRINCIPAL
+// ============================================================
+export default function App() {
+  const [progress, setProgress] = useState(() => {
+    const saved = loadProgress();
+    return saved ? { ...DEFAULT_PROGRESS, ...saved } : DEFAULT_PROGRESS;
+  });
+  const [screen, setScreen] = useState(progress.playerName ? "welcome" : "welcome"); // welcome | map | challenge
+  const [currentChallenge, setCurrentChallenge] = useState(null); // { countryId, key }
+  const [muted, setMuted] = useState(false);
+  const [showShop, setShowShop] = useState(false);
+  const [showAchievements, setShowAchievements] = useState(false);
+  const [toasts, setToasts] = useState([]); // [{type: 'achievement'|'levelup'|'country', data}]
+  const [pendingCountryComplete, setPendingCountryComplete] = useState(null);
+
+  // Sauvegarde auto à chaque changement
+  useEffect(() => { saveProgress(progress); }, [progress]);
+
+  const pushToast = (toast) => setToasts(prev => [...prev, { ...toast, id: Date.now() + Math.random() }]);
+  const popToast = (id) => setToasts(prev => prev.filter(t => t.id !== id));
+
+  const tryUnlockAchievement = (id, currentProgress) => {
+    if (currentProgress.achievements.includes(id)) return currentProgress;
+    const ach = ACHIEVEMENTS.find(a => a.id === id);
+    if (!ach) return currentProgress;
+    pushToast({ type: "achievement", data: ach });
+    return {
+      ...currentProgress,
+      achievements: [...currentProgress.achievements, id],
+      xp: currentProgress.xp + ach.xp,
+    };
+  };
+
+  // Calcule le niveau à partir de l'XP total
+  const computeLevelFromXP = (totalXp) => {
+    let lvl = 1, accumulated = 0;
+    while (accumulated + xpForLevel(lvl) <= totalXp) {
+      accumulated += xpForLevel(lvl);
+      lvl++;
+    }
+    return lvl;
+  };
+
+  // Met à jour les stats après un défi réussi
+  const handleChallengeComplete = ({ reward, stats, challengeKey, perfect }) => {
+    const countryId = currentChallenge.countryId;
+    const country = COUNTRIES.find(c => c.id === countryId);
+
+    setProgress(prev => {
+      let next = { ...prev };
+
+      // Ajout des récompenses
+      next.coins += reward.coins;
+      next.gems += reward.gems;
+      next.xp += reward.xp;
+
+      // Marque le défi comme complété
+      const countryState = { ...(next.countriesCompleted[countryId] || {}) };
+      countryState[challengeKey] = true;
+      if (perfect) countryState.perfect = true;
+      // Calcul étoiles : 1 par défi perfect fait
+      const doneCount = ["cap","dish","nat"].filter(k => countryState[k]).length;
+      const perfectCount = ["cap","dish","nat"].filter(k => countryState[k] && countryState[`${k}_perfect`]).length;
+      countryState.stars = Math.min(3, doneCount);
+      next.countriesCompleted = { ...next.countriesCompleted, [countryId]: countryState };
+
+      // Stats globales
+      next.stats = {
+        ...next.stats,
+        totalPlayed: next.stats.totalPlayed + 1,
+        bestCombo: Math.max(next.stats.bestCombo, stats.maxCombo || 0),
+      };
+
+      // Niveau
+      const newLevel = computeLevelFromXP(next.xp);
+      if (newLevel > next.level) {
+        next.level = newLevel;
+        pushToast({ type: "levelup", data: { level: newLevel } });
+      }
+
+      // Achievements
+      next = tryUnlockAchievement("first_win", next);
+      if (next.level >= 5) next = tryUnlockAchievement("level_5", next);
+      if (next.level >= 10) next = tryUnlockAchievement("level_10", next);
+      if (next.coins >= 1000) next = tryUnlockAchievement("rich", next);
+      if (perfect) next = tryUnlockAchievement("perfect", next);
+
+      // Pays complété entièrement ?
+      const countryDone = ["cap","dish","nat"].every(k => countryState[k]);
+      if (countryDone) {
+        next = tryUnlockAchievement("country_done", next);
+        setPendingCountryComplete(country);
+        if (Object.values(next.countriesCompleted).filter(c => ["cap","dish","nat"].every(k => c[k])).length === COUNTRIES.length) {
+          next = tryUnlockAchievement("all_countries", next);
+        }
+      }
+
+      return next;
+    });
+
+    setCurrentChallenge(null);
+    setScreen("map");
+  };
+
+  const handleBuy = (item) => {
+    if (progress.coins < item.cost) return;
+    sfx.coin();
+    setProgress(prev => ({
+      ...prev,
+      coins: prev.coins - item.cost,
+      inventory: { ...prev.inventory, [item.id]: (prev.inventory[item.id] || 0) + 1 },
+    }));
+  };
+
+  const handleStartFromWelcome = (name) => {
+    setProgress(prev => ({ ...prev, playerName: name }));
+    setScreen("map");
+  };
+
+  const handleSelectCountry = (countryId, challengeKey) => {
+    setCurrentChallenge({ countryId, key: challengeKey });
+    setScreen("challenge");
+  };
+
+  const country = currentChallenge ? COUNTRIES.find(c => c.id === currentChallenge.countryId) : null;
+
+  return (
+    <>
+      <StyleTag />
+      <AudioToggle muted={muted} onToggle={() => setMuted(m => !m)} />
+
+      {/* Toasts */}
+      {toasts.map(t =>
+        t.type === "achievement"
+          ? <AchievementToast key={t.id} achievement={t.data} onClose={() => popToast(t.id)} />
+          : t.type === "levelup"
+          ? <LevelUpToast key={t.id} level={t.data.level} onClose={() => popToast(t.id)} />
+          : null
+      )}
+
+      {/* Pays complété */}
+      {pendingCountryComplete && (
+        <CountryCompleteToast country={pendingCountryComplete} onClose={() => setPendingCountryComplete(null)} />
+      )}
+
+      {/* Écran actif */}
+      {screen === "welcome" && (
+        <WelcomeScreen onStart={handleStartFromWelcome} progress={progress} />
+      )}
+      {screen === "map" && (
+        <AdventureMap
+          progress={progress}
+          onSelectCountry={handleSelectCountry}
+          onOpenShop={() => setShowShop(true)}
+          onOpenAchievements={() => setShowAchievements(true)}
+          onExit={() => setScreen("welcome")}
+        />
+      )}
+      {screen === "challenge" && country && currentChallenge && (
+        <>
+          {currentChallenge.key === "cap" && (
+            <CapitalQuizGame country={country} muted={muted}
+              onComplete={handleChallengeComplete}
+              onBack={() => { setCurrentChallenge(null); setScreen("map"); }} />
+          )}
+          {currentChallenge.key === "dish" && (
+            <DishSwipeGame country={country} muted={muted}
+              onComplete={handleChallengeComplete}
+              onBack={() => { setCurrentChallenge(null); setScreen("map"); }} />
+          )}
+          {currentChallenge.key === "nat" && (
+            <BlockTowerGame country={country} muted={muted}
+              onComplete={handleChallengeComplete}
+              onBack={() => { setCurrentChallenge(null); setScreen("map"); }} />
+          )}
+        </>
+      )}
+
+      {/* Modals */}
+      <ShopModal show={showShop} onClose={() => setShowShop(false)} progress={progress} onBuy={handleBuy} />
+      <AchievementsModal show={showAchievements} onClose={() => setShowAchievements(false)} progress={progress} />
+    </>
+  );
+}
